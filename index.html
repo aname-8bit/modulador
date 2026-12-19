@@ -82,6 +82,8 @@ input[type=file]{display:none}
 const $ = id => document.getElementById(id);
 const say = t => { $("msg").textContent = t; };
 let lastBlob = null;
+window.addEventListener("error", e => say("Error en la página: " + e.message));
+window.addEventListener("unhandledrejection", e => say("Error: " + ((e.reason && e.reason.message) || e.reason)));
 const NOMIC = "El navegador no deja usar el micrófono aquí. Abre la página desde su enlace https propio en Chrome, no desde un archivo ni dentro de otra app.";
 let ctx, stream, mic, on = false, built = false, rec = false, chunks = [];
 let micGain, dry, wet, sp, core, hpf, shelf, pre, eDelay, eLp, eFb, eWet, out, comp, tap;
@@ -124,20 +126,22 @@ function apply() {
 
 $("toggle").onclick = async () => {
   if (!on) {
-    say("");
+    say("Pidiendo acceso al micrófono...");
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say(NOMIC); return; }
     if (!built) build();
     ctx.resume();
     const h = $("hp").checked;
+    const wd = setTimeout(() => say("Chrome no respondió. Revisa Chrome ⋮ → Configuración → Configuración de sitios → Micrófono: debe estar en Preguntar, no bloqueado."), 6000);
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !h, noiseSuppression: !h, autoGainControl: false } });
     } catch (e) {
+      clearTimeout(wd);
       say(e.name === "NotAllowedError" ? "Falta el permiso del micrófono. En la app instalada: mantén pulsado su icono, entra en Información de la app, luego Permisos, Micrófono y elige Permitir solo si la app está en uso. En Chrome: toca el candado junto a la dirección y permite el micrófono."
         : e.name === "NotFoundError" ? "No se encontró ningún micrófono." : NOMIC);
       return;
     }
-    mic = ctx.createMediaStreamSource(stream); mic.connect(micGain);
-    apply(); on = true; $("rec").disabled = false; $("toggle").textContent = "⏹ Parar micrófono";
+    clearTimeout(wd); mic = ctx.createMediaStreamSource(stream); mic.connect(micGain);
+    say("Micrófono activo. Habla."); apply(); on = true; $("rec").disabled = false; $("toggle").textContent = "⏹ Parar micrófono";
   } else {
     if (rec) stopRec();
     stream.getTracks().forEach(t => t.stop()); mic.disconnect(); on = false; $("rec").disabled = true;

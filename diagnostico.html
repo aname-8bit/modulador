@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnóstico del micrófono</title>
+<style>body{font-family:system-ui,sans-serif;margin:16px;line-height:1.5}button{font-size:17px;padding:12px 16px;border:0;border-radius:10px;background:#2f2187;color:#fff}pre{white-space:pre-wrap;background:#e8e8ee;color:#111;padding:10px;border-radius:8px;font-size:14px}#bar{height:16px;background:#ddd;border-radius:8px;overflow:hidden}#lv{height:100%;width:0;background:#ff6b35}</style></head>
+<body>
+<h1>Diagnóstico del micrófono</h1>
+<pre id="out">Cargando...</pre>
+<button id="go">🎙 Probar micrófono</button>
+<p>Nivel de entrada (debe moverse cuando hablas):</p>
+<div id="bar"><div id="lv"></div></div>
+<script>
+const o = document.getElementById("out"), L = [];
+const log = t => { L.push(t); o.textContent = L.join("\n"); };
+window.addEventListener("error", e => log("ERROR de página: " + e.message));
+window.addEventListener("unhandledrejection", e => log("ERROR: " + ((e.reason && e.reason.message) || e.reason)));
+log("Conexión segura (https): " + (window.isSecureContext ? "sí" : "NO"));
+log("Acceso a dispositivos de audio: " + (navigator.mediaDevices && navigator.mediaDevices.getUserMedia ? "sí" : "NO"));
+log("Modo app instalada: " + (matchMedia("(display-mode: standalone)").matches ? "sí" : "no"));
+log("Navegador: " + navigator.userAgent.slice(0, 120));
+if (navigator.permissions && navigator.permissions.query)
+  navigator.permissions.query({ name: "microphone" }).then(p => {
+    log("Permiso del micrófono según Chrome: " + p.state + " (granted = permitido, prompt = preguntará, denied = bloqueado)");
+    p.onchange = () => log("El permiso cambió a: " + p.state);
+  }).catch(e => log("No se pudo leer el permiso: " + e.message));
+document.getElementById("go").onclick = async () => {
+  log("Pidiendo micrófono...");
+  const w = setTimeout(() => log("Pasaron 6 segundos y Chrome no respondió. Probablemente el micrófono está bloqueado en los ajustes de sitios de Chrome."), 6000);
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    clearTimeout(w);
+    log("✅ Micrófono permitido y funcionando.");
+    const d = await navigator.mediaDevices.enumerateDevices();
+    log("Micrófonos encontrados: " + d.filter(x => x.kind === "audioinput").length);
+    const c = new (window.AudioContext || window.webkitAudioContext)(), a = c.createAnalyser();
+    a.fftSize = 1024; c.createMediaStreamSource(s).connect(a);
+    const b = new Uint8Array(a.fftSize);
+    (function tick() {
+      a.getByteTimeDomainData(b); let m = 0; for (const v of b) m = Math.max(m, Math.abs(v - 128));
+      document.getElementById("lv").style.width = Math.min(100, m * 1.5) + "%"; requestAnimationFrame(tick);
+    })();
+  } catch (e) { clearTimeout(w); log("❌ Error: " + e.name + " - " + e.message); }
+};
+</script></body></html>
