@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:search" content="Modulador de voz en tiempo real en el navegador, con presets de voz de mujer, voz grave y pop agudo. Cambia tono y timbre por separado, graba tu voz modulada en WAV y puede cambiar la voz de un audio. Funciona en el móvil con auriculares.">
-<title>Modulador de voz</title>
+<title>chance voice (modulador de voz)</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#111111">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -13,7 +13,10 @@
 @media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#f2f2f2;--cell:#2a2a2e;--btn:#f2f2f2;--btnfg:#111}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px);min-height:100vh}
-h1{font-size:20px;margin:14px 0 6px}h2{font-size:16px;margin:22px 0 8px}
+h1{font-size:20px;margin:14px 0 6px}h2{font-size:17px;margin:12px 0 6px}
+.card{border:1px solid var(--cell);border-radius:14px;padding:2px 14px 14px;margin:14px 0}
+.fbtn.alt{background:var(--cell);color:var(--fg);padding:10px 14px;font-size:15px}
+button:disabled{opacity:.45}
 p.note{font-size:13px;opacity:.75;margin:6px 0 12px}
 button,.fbtn{background:var(--btn);color:var(--btnfg);border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:600;display:inline-block}
 button.alt{background:var(--cell);color:var(--fg);padding:10px 14px;font-size:15px}
@@ -22,40 +25,63 @@ button.sel{outline:2px solid var(--accent)}
 .ctl{margin:12px 0}.ctl label{display:flex;justify-content:space-between;font-size:15px;margin-bottom:4px}
 input[type=range]{width:100%;accent-color:var(--accent)}
 .chk{font-size:14px;display:flex;gap:8px;align-items:center;margin:0 0 12px}
-audio{width:100%;margin-top:10px}a#dl{display:none;margin-top:8px;font-size:15px}
+audio{width:100%;margin-top:6px}a#dl{display:inline-block;margin-top:10px;font-size:16px}
 input[type=file]{display:none}
 </style>
 </head>
 <body>
-<h1>Modulador de voz</h1>
-<p class="note">Usa auriculares. Hay un retraso de unos 0,1 segundos por el cambio de voz.</p>
-<label class="chk"><input type="checkbox" id="hp"> Estoy usando auriculares (mejor calidad)</label>
-<button id="toggle">🎙 Activar micrófono</button> <button class="alt" id="install" hidden>📲 Instalar app</button>
-<p class="note" id="msg"></p>
-<div class="presets">
-  <button class="alt" data-p="normal">Normal</button>
-  <button class="alt" data-p="mujer">Mujer</button>
-  <button class="alt" data-p="grave">Grave</button>
-  <button class="alt" data-p="pop">Pop agudo</button>
-</div>
-<div class="ctl"><label>Tono (semitonos) <span id="tonoV">0</span></label><input type="range" id="tono" min="-12" max="12" step="0.5" value="0"></div>
-<div class="ctl"><label>Timbre (%) <span id="timbreV">0</span></label><input type="range" id="timbre" min="-30" max="30" step="1" value="0"></div>
-<div class="ctl"><label>Brillo (dB) <span id="brilloV">0</span></label><input type="range" id="brillo" min="-6" max="6" step="1" value="0"></div>
-<div class="ctl"><label>Eco <span id="ecoV">0</span></label><input type="range" id="eco" min="0" max="1" step="0.01" value="0"></div>
-<div class="ctl"><label>Volumen del micrófono <span id="volV">1.0</span></label><input type="range" id="vol" min="0.5" max="4" step="0.1" value="1"></div>
+<h1>chance voice</h1>
+<p class="note">Modulador de voz: cambia tu voz mientras hablas, o cambia la voz de un audio que ya tengas.</p>
 
-<h2>Grabar</h2>
-<button class="alt" id="rec">⏺ Grabar</button>
-<h2>Cambiar la voz de un audio</h2>
-<label class="fbtn alt" style="background:var(--cell);color:var(--fg)">📁 Elegir audio<input type="file" id="file" accept="audio/*,video/*"></label>
-<p class="note" id="st">Aplica el tono y el timbre que tengas puestos.</p>
-<audio id="aud" controls hidden></audio>
-<a id="dl" download="voz.wav">⬇ Descargar WAV</a>
+<section class="card">
+  <h2>1. Elige la voz</h2>
+  <div class="presets">
+    <button class="alt" data-p="normal">Normal</button>
+    <button class="alt" data-p="mujer">Mujer</button>
+    <button class="alt" data-p="grave">Grave</button>
+    <button class="alt" data-p="pop">Pop agudo</button>
+  </div>
+  <div class="ctl"><label>Tono (semitonos) <span id="tonoV">0</span></label><input type="range" id="tono" min="-12" max="12" step="0.5" value="0"></div>
+  <div class="ctl"><label>Timbre (%) <span id="timbreV">0</span></label><input type="range" id="timbre" min="-30" max="30" step="1" value="0"></div>
+  <div class="ctl"><label>Brillo (dB) <span id="brilloV">0</span></label><input type="range" id="brillo" min="-6" max="6" step="1" value="0"></div>
+  <div class="ctl"><label>Eco <span id="ecoV">0</span></label><input type="range" id="eco" min="0" max="1" step="0.01" value="0"></div>
+  <div class="ctl"><label>Volumen del micrófono <span id="volV">1.0</span></label><input type="range" id="vol" min="0.5" max="4" step="0.1" value="1"></div>
+</section>
 
+<section class="card">
+  <h2>2A. Hablar en tiempo real</h2>
+  <p class="note">Tu voz cambia mientras hablas y la oyes por los auriculares, con un retraso de unos 0,1 segundos.</p>
+  <label class="chk"><input type="checkbox" id="hp"> Estoy usando auriculares (mejor calidad)</label>
+  <button id="toggle">🎙 Activar micrófono</button> <button class="alt" id="install" hidden>📲 Instalar app</button>
+  <p class="note" id="msg"></p>
+  <button class="alt" id="rec" disabled>⏺ Grabar lo que digo</button>
+  <p class="note">Guarda en un archivo lo que hablas, ya con la voz cambiada. Solo funciona con el micrófono activado.</p>
+</section>
+
+<section class="card">
+  <h2>2B. Cambiar la voz de un audio</h2>
+  <p class="note">Elige un audio o un vídeo de tu teléfono. La app crea una copia con la voz cambiada. No es en tiempo real y puede tardar un poco. Usa los ajustes de Tono y Timbre.</p>
+  <label class="fbtn alt">📁 Elegir audio del teléfono<input type="file" id="file" accept="audio/*,video/*"></label>
+  <p class="note" id="st"></p>
+</section>
+
+<section class="card">
+  <h2>2C. Enviar a otra app</h2>
+  <p class="note">En el teléfono, WhatsApp, Discord y Roblox no dejan que otra app les cambie la voz en vivo. Lo que sí se puede es grabar (2A) o procesar un audio (2B) y enviarlo a esas apps con este botón.</p>
+  <button class="alt" id="share" disabled>📤 Enviar el resultado a otra app</button>
+  <p class="note" id="shmsg">Primero graba o procesa un audio.</p>
+</section>
+
+<section class="card" id="res" hidden>
+  <h2>3. Resultado</h2>
+  <audio id="aud" controls></audio>
+  <a id="dl" download="voz.wav">⬇ Descargar WAV</a>
+</section>
 <script>
 /*CORE*/
 const $ = id => document.getElementById(id);
 const say = t => { $("msg").textContent = t; };
+let lastBlob = null;
 const NOMIC = "El navegador no deja usar el micrófono aquí. Abre la página desde su enlace https propio en Chrome, no desde un archivo ni dentro de otra app.";
 let ctx, stream, mic, on = false, built = false, rec = false, chunks = [];
 let micGain, dry, wet, sp, core, hpf, shelf, pre, eDelay, eLp, eFb, eWet, out, comp, tap;
@@ -106,14 +132,15 @@ $("toggle").onclick = async () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !h, noiseSuppression: !h, autoGainControl: false } });
     } catch (e) {
-      say(e.name === "NotAllowedError" ? "Permiso del micrófono denegado. Toca el candado junto a la dirección, permite el micrófono y vuelve a intentarlo."
+      say(e.name === "NotAllowedError" ? "Falta el permiso del micrófono. En la app instalada: mantén pulsado su icono, entra en Información de la app, luego Permisos, Micrófono y elige Permitir solo si la app está en uso. En Chrome: toca el candado junto a la dirección y permite el micrófono."
         : e.name === "NotFoundError" ? "No se encontró ningún micrófono." : NOMIC);
       return;
     }
     mic = ctx.createMediaStreamSource(stream); mic.connect(micGain);
-    apply(); on = true; $("toggle").textContent = "⏹ Parar micrófono";
+    apply(); on = true; $("rec").disabled = false; $("toggle").textContent = "⏹ Parar micrófono";
   } else {
-    stream.getTracks().forEach(t => t.stop()); mic.disconnect(); on = false;
+    if (rec) stopRec();
+    stream.getTracks().forEach(t => t.stop()); mic.disconnect(); on = false; $("rec").disabled = true;
     $("toggle").textContent = "🎙 Activar micrófono";
   }
 };
@@ -129,14 +156,21 @@ function toWav(parts, sr) {
   return new Blob([b], { type: "audio/wav" });
 }
 function show(parts, sr) {
-  const url = URL.createObjectURL(toWav(parts, sr));
-  $("aud").src = url; $("aud").hidden = false; $("dl").href = url; $("dl").style.display = "inline-block";
+  if ($("aud").src.startsWith("blob:")) URL.revokeObjectURL($("aud").src);
+  lastBlob = toWav(parts, sr);
+  const url = URL.createObjectURL(lastBlob);
+  $("aud").src = url; $("dl").href = url; $("res").hidden = false;
+  $("share").disabled = false; $("shmsg").textContent = "Listo para enviar.";
+  $("res").scrollIntoView({ behavior: "smooth" });
 }
 
+function stopRec() {
+  rec = false; $("rec").textContent = "⏺ Grabar lo que digo";
+  show(chunks, ctx.sampleRate); say("Grabación lista: mírala en Resultado.");
+}
 $("rec").onclick = () => {
-  if (!built || !on) { say("Activa el micrófono primero."); return; }
   if (!rec) { chunks = []; rec = true; $("rec").textContent = "⏹ Parar y guardar"; }
-  else { rec = false; $("rec").textContent = "⏺ Grabar"; show(chunks, ctx.sampleRate); $("st").textContent = "Grabación lista abajo."; }
+  else stopRec();
 };
 
 $("file").onchange = async e => {
@@ -155,8 +189,16 @@ $("file").onchange = async e => {
       if (k % 20 === 0) await new Promise(r => setTimeout(r));
     }
     show([y.subarray(c.Dout, c.Dout + n)], buf.sampleRate);
-    $("st").textContent = "Listo. Escúchalo abajo.";
+    $("st").textContent = "Listo. Mira la sección Resultado.";
   } catch (err) { $("st").textContent = "No se pudo leer ese audio."; }
+};
+
+$("share").onclick = async () => {
+  if (!lastBlob) return;
+  const f = new File([lastBlob], "voz.wav", { type: "audio/wav" });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f], title: "chance voice" }); } catch (e) {}
+  } else $("shmsg").textContent = "Este navegador no puede compartir archivos. Usa Descargar WAV y envíalo a mano.";
 };
 
 const presets = {
@@ -184,6 +226,7 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) naviga
 let ip = null;
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); ip = e; $("install").hidden = false; });
 $("install").onclick = async () => { if (ip) { ip.prompt(); await ip.userChoice; ip = null; $("install").hidden = true; } };
+["tono", "timbre", "brillo", "eco", "vol"].forEach(id => $(id).addEventListener("input", () => document.querySelectorAll("[data-p]").forEach(x => x.classList.remove("sel"))));
 apply();
 </script>
 </body>

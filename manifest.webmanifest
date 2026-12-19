@@ -1,11 +1,11 @@
 {
- "name": "Modulador de voz",
- "short_name": "Voz",
+ "name": "chance voice (modulador de voz)",
+ "short_name": "chance voice (modulador de voz)",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
- "background_color": "#111111",
- "theme_color": "#111111",
+ "background_color": "#16124b",
+ "theme_color": "#16124b",
  "lang": "es",
  "icons": [
   {
