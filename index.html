@@ -78,7 +78,111 @@ input[type=file]{display:none}
   <a id="dl" download="voz.wav">⬇ Descargar WAV</a>
 </section>
 <script>
-/*CORE*/
+// Motor de voz PSOLA: cambia el tono y el timbre (formantes) por separado
+class PsolaCore {
+  constructor(fs) {
+    this.fs = fs; this.N = 1 << 15; this.M = this.N - 1;
+    this.x = new Float32Array(this.N); this.lp = new Float32Array(this.N);
+    this.ya = new Float32Array(this.N); this.wa = new Float32Array(this.N);
+    this.dec = Math.max(1, Math.round(fs / 12000)); this.fd = fs / this.dec;
+    this.xd = new Float32Array(8192); this.Md = 8191;
+    this.nIn = 0; this.nd = 0; this.acc = 0; this.cnt = 0; this.l1 = 0; this.l2 = 0;
+    this.a = Math.exp(-2 * Math.PI * 700 / fs);
+    this.hopD = Math.round(0.010 * this.fd); this.winD = Math.round(0.040 * this.fd);
+    this.lagMin = Math.round(this.fd / 400); this.lagMax = Math.round(this.fd / 80);
+    this.nextFrame = this.winD + this.lagMax + 1;
+    this.r = new Float32Array(this.lagMax + 3);
+    this.T = Math.round(fs / 150); this.Tun = Math.round(0.010 * fs);
+    this.voiced = false; this.pol = 1; this.prevV = false;
+    this.marks = [{ t: 0, T: this.Tun, v: false }]; this.last = 0;
+    this.ts = 0; this.outPos = 0; this.Dout = Math.round(0.05 * fs);
+    this.rho = 1; this.phi = 1;
+  }
+  set(semi, timbrePct) { this.rho = Math.pow(2, semi / 12); this.phi = 1 + timbrePct / 100; }
+  process(inp, out) {
+    const n = inp.length, M = this.M;
+    for (let i = 0; i < n; i++) {
+      const s = inp[i];
+      this.x[this.nIn & M] = s;
+      this.l1 = this.a * this.l1 + (1 - this.a) * s;
+      this.l2 = this.a * this.l2 + (1 - this.a) * this.l1;
+      this.lp[this.nIn & M] = this.l2;
+      this.nIn++; this.acc += s;
+      if (++this.cnt === this.dec) {
+        this.xd[this.nd & this.Md] = this.acc / this.dec; this.nd++; this.acc = 0; this.cnt = 0;
+        if (this.nd >= this.nextFrame) { this.analyze(); this.nextFrame += this.hopD; this.makeMarks(); }
+      }
+    }
+    this.synth();
+    for (let i = 0; i < n; i++) {
+      const k = this.outPos++ & M;
+      out[i] = this.ya[k] / Math.max(this.wa[k], 0.15);
+      this.ya[k] = 0; this.wa[k] = 0;
+    }
+  }
+  analyze() {
+    const W = this.winD, Md = this.Md, end = this.nd, xd = this.xd, r = this.r;
+    let e0 = 0;
+    for (let n = 0; n < W; n++) { const v = xd[(end - W + n) & Md]; e0 += v * v; }
+    if (Math.sqrt(e0 / W) < 0.003) { this.voiced = false; return; }
+    let rmax = 0;
+    for (let l = this.lagMin - 1; l <= this.lagMax + 1; l++) {
+      let c = 0, el = 0;
+      for (let n = 0; n < W; n++) { const b = xd[(end - W + n - l) & Md]; c += xd[(end - W + n) & Md] * b; el += b * b; }
+      r[l] = c / Math.sqrt(e0 * el + 1e-12);
+      if (l >= this.lagMin && l <= this.lagMax && r[l] > rmax) rmax = r[l];
+    }
+    if (rmax < (this.voiced ? 0.45 : 0.6)) { this.voiced = false; return; }
+    let lag = 0;
+    for (let l = this.lagMin; l <= this.lagMax; l++)
+      if (r[l] >= 0.85 * rmax && r[l] >= r[l - 1] && r[l] >= r[l + 1]) { lag = l; break; }
+    if (!lag) { this.voiced = false; return; }
+    const d = r[lag - 1] - 2 * r[lag] + r[lag + 1];
+    const T = (lag + (d < 0 ? 0.5 * (r[lag - 1] - r[lag + 1]) / d : 0)) * this.dec;
+    this.T = this.voiced && Math.abs(T / this.T - 1) < 0.2 ? 0.6 * T + 0.4 * this.T : T;
+    this.voiced = true;
+  }
+  makeMarks() {
+    const M = this.M;
+    for (;;) {
+      const Tv = this.voiced ? this.T : this.Tun, pred = this.last + Tv;
+      if (pred + 1.25 * Tv + 2 >= this.nIn) break;
+      let m = Math.round(pred);
+      if (this.voiced) {
+        const a = Math.round(pred - 0.25 * Tv), b = Math.round(pred + 0.25 * Tv);
+        if (!this.prevV) {
+          let mx = -1e9, mn = 1e9;
+          for (let i = a; i <= b; i++) { const v = this.lp[i & M]; if (v > mx) mx = v; if (v < mn) mn = v; }
+          this.pol = mx > -mn ? 1 : -1;
+        }
+        let best = -1e9;
+        for (let i = a; i <= b; i++) { const v = this.pol * this.lp[i & M]; if (v > best) { best = v; m = i; } }
+      }
+      this.marks.push({ t: m, T: Tv, v: this.voiced });
+      this.prevV = this.voiced; this.last = m;
+    }
+    if (this.marks.length > 300) this.marks.splice(0, 150);
+  }
+  synth() {
+    const M = this.M, mk = this.marks, oEnd = this.nIn;
+    for (;;) {
+      const ta = this.ts - this.Dout;
+      if (mk[mk.length - 1].t < ta) break;
+      let k = mk.length - 1;
+      while (k > 0 && Math.abs(mk[k - 1].t - ta) <= Math.abs(mk[k].t - ta)) k--;
+      const g = mk[k], Lo = Math.max(2, Math.round(g.T / this.phi)), c = Math.round(this.ts);
+      if (c - Lo >= oEnd) break;
+      for (let j = -Lo; j <= Lo; j++) {
+        const o = c + j; if (o < this.outPos) continue;
+        const w = 0.5 + 0.5 * Math.cos(Math.PI * j / Lo), p = g.t + j * this.phi, i0 = Math.floor(p), fr = p - i0;
+        this.ya[o & M] += w * (this.x[i0 & M] * (1 - fr) + this.x[(i0 + 1) & M] * fr); this.wa[o & M] += w;
+      }
+      this.ts += g.T / (g.v ? this.rho : 1);
+    }
+  }
+}
+if (typeof module !== "undefined") module.exports = PsolaCore;
+
 const $ = id => document.getElementById(id);
 const say = t => { $("msg").textContent = t; };
 let lastBlob = null;
