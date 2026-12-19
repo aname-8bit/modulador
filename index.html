@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:search" content="Modulador de voz en tiempo real en el navegador, con presets de voz de mujer, voz grave y pop agudo. Cambia tono y timbre por separado, graba tu voz modulada en WAV y puede cambiar la voz de un audio. Funciona en el móvil con auriculares.">
+<title>Modulador de voz</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#111111">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:#f5f5f7;--fg:#1d1d1f;--cell:#d9d9de;--accent:#ff6b35;--btn:#1d1d1f;--btnfg:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#f2f2f2;--cell:#2a2a2e;--btn:#f2f2f2;--btnfg:#111}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px);min-height:100vh}
+h1{font-size:20px;margin:14px 0 6px}h2{font-size:16px;margin:22px 0 8px}
+p.note{font-size:13px;opacity:.75;margin:6px 0 12px}
+button,.fbtn{background:var(--btn);color:var(--btnfg);border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:600;display:inline-block}
+button.alt{background:var(--cell);color:var(--fg);padding:10px 14px;font-size:15px}
+button.sel{outline:2px solid var(--accent)}
+.presets{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+.ctl{margin:12px 0}.ctl label{display:flex;justify-content:space-between;font-size:15px;margin-bottom:4px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.chk{font-size:14px;display:flex;gap:8px;align-items:center;margin:0 0 12px}
+audio{width:100%;margin-top:10px}a#dl{display:none;margin-top:8px;font-size:15px}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<h1>Modulador de voz</h1>
+<p class="note">Usa auriculares. Hay un retraso de unos 0,1 segundos por el cambio de voz.</p>
+<label class="chk"><input type="checkbox" id="hp"> Estoy usando auriculares (mejor calidad)</label>
+<button id="toggle">🎙 Activar micrófono</button> <button class="alt" id="install" hidden>📲 Instalar app</button>
+<p class="note" id="msg"></p>
+<div class="presets">
+  <button class="alt" data-p="normal">Normal</button>
+  <button class="alt" data-p="mujer">Mujer</button>
+  <button class="alt" data-p="grave">Grave</button>
+  <button class="alt" data-p="pop">Pop agudo</button>
+</div>
+<div class="ctl"><label>Tono (semitonos) <span id="tonoV">0</span></label><input type="range" id="tono" min="-12" max="12" step="0.5" value="0"></div>
+<div class="ctl"><label>Timbre (%) <span id="timbreV">0</span></label><input type="range" id="timbre" min="-30" max="30" step="1" value="0"></div>
+<div class="ctl"><label>Brillo (dB) <span id="brilloV">0</span></label><input type="range" id="brillo" min="-6" max="6" step="1" value="0"></div>
+<div class="ctl"><label>Eco <span id="ecoV">0</span></label><input type="range" id="eco" min="0" max="1" step="0.01" value="0"></div>
+<div class="ctl"><label>Volumen del micrófono <span id="volV">1.0</span></label><input type="range" id="vol" min="0.5" max="4" step="0.1" value="1"></div>
+
+<h2>Grabar</h2>
+<button class="alt" id="rec">⏺ Grabar</button>
+<h2>Cambiar la voz de un audio</h2>
+<label class="fbtn alt" style="background:var(--cell);color:var(--fg)">📁 Elegir audio<input type="file" id="file" accept="audio/*,video/*"></label>
+<p class="note" id="st">Aplica el tono y el timbre que tengas puestos.</p>
+<audio id="aud" controls hidden></audio>
+<a id="dl" download="voz.wav">⬇ Descargar WAV</a>
+
+<script>
+/*CORE*/
+const $ = id => document.getElementById(id);
+const say = t => { $("msg").textContent = t; };
+const NOMIC = "El navegador no deja usar el micrófono aquí. Abre la página desde su enlace https propio en Chrome, no desde un archivo ni dentro de otra app.";
+let ctx, stream, mic, on = false, built = false, rec = false, chunks = [];
+let micGain, dry, wet, sp, core, hpf, shelf, pre, eDelay, eLp, eFb, eWet, out, comp, tap;
+
+function build() {
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+  core = new PsolaCore(ctx.sampleRate);
+  micGain = ctx.createGain(); dry = ctx.createGain(); wet = ctx.createGain();
+  sp = ctx.createScriptProcessor(2048, 1, 1);
+  sp.onaudioprocess = e => core.process(e.inputBuffer.getChannelData(0), e.outputBuffer.getChannelData(0));
+  micGain.connect(dry); micGain.connect(sp); sp.connect(wet);
+  hpf = ctx.createBiquadFilter(); hpf.type = "highpass"; hpf.frequency.value = 80;
+  shelf = ctx.createBiquadFilter(); shelf.type = "highshelf"; shelf.frequency.value = 3500;
+  pre = ctx.createGain(); eDelay = ctx.createDelay(1); eDelay.delayTime.value = 0.22;
+  eLp = ctx.createBiquadFilter(); eLp.type = "lowpass"; eLp.frequency.value = 3000;
+  eFb = ctx.createGain(); eFb.gain.value = 0.35; eWet = ctx.createGain(); eWet.gain.value = 0;
+  out = ctx.createGain(); out.gain.value = 0.9; comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.15;
+  dry.connect(hpf); wet.connect(hpf); hpf.connect(shelf).connect(pre); pre.connect(out);
+  pre.connect(eDelay); eDelay.connect(eLp); eLp.connect(eFb).connect(eDelay); eLp.connect(eWet).connect(out);
+  out.connect(comp).connect(ctx.destination);
+  tap = ctx.createScriptProcessor(4096, 1, 1);
+  tap.onaudioprocess = e => { if (rec) chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  comp.connect(tap); tap.connect(ctx.destination);
+  built = true;
+}
+
+function apply() {
+  const s = +$("tono").value, t = +$("timbre").value, b = +$("brillo").value, e = +$("eco").value, v = +$("vol").value;
+  $("tonoV").textContent = s; $("timbreV").textContent = t; $("brilloV").textContent = b;
+  $("ecoV").textContent = e.toFixed(2); $("volV").textContent = v.toFixed(1);
+  if (!built) return;
+  const now = ctx.currentTime, shifted = Math.abs(s) >= 0.05 || Math.abs(t) >= 1;
+  core.set(s, t);
+  dry.gain.setTargetAtTime(shifted ? 0 : 1, now, 0.02); wet.gain.setTargetAtTime(shifted ? 1 : 0, now, 0.02);
+  shelf.gain.setTargetAtTime(b, now, 0.05); eWet.gain.setTargetAtTime(e * 0.5, now, 0.05);
+  micGain.gain.setTargetAtTime(v, now, 0.05);
+}
+["tono", "timbre", "brillo", "eco", "vol"].forEach(id => $(id).addEventListener("input", apply));
+
+$("toggle").onclick = async () => {
+  if (!on) {
+    say("");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say(NOMIC); return; }
+    if (!built) build();
+    ctx.resume();
+    const h = $("hp").checked;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !h, noiseSuppression: !h, autoGainControl: false } });
+    } catch (e) {
+      say(e.name === "NotAllowedError" ? "Permiso del micrófono denegado. Toca el candado junto a la dirección, permite el micrófono y vuelve a intentarlo."
+        : e.name === "NotFoundError" ? "No se encontró ningún micrófono." : NOMIC);
+      return;
+    }
+    mic = ctx.createMediaStreamSource(stream); mic.connect(micGain);
+    apply(); on = true; $("toggle").textContent = "⏹ Parar micrófono";
+  } else {
+    stream.getTracks().forEach(t => t.stop()); mic.disconnect(); on = false;
+    $("toggle").textContent = "🎙 Activar micrófono";
+  }
+};
+
+function toWav(parts, sr) {
+  let n = 0; parts.forEach(c => n += c.length);
+  const b = new DataView(new ArrayBuffer(44 + n * 2)), w = (o, s) => { for (let i = 0; i < s.length; i++) b.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true);
+  b.setUint16(22, 1, true); b.setUint32(24, sr, true); b.setUint32(28, sr * 2, true); b.setUint16(32, 2, true);
+  b.setUint16(34, 16, true); w(36, "data"); b.setUint32(40, n * 2, true);
+  let o = 44;
+  parts.forEach(c => { for (let i = 0; i < c.length; i++) { const s = Math.max(-1, Math.min(1, c[i])); b.setInt16(o, s < 0 ? s * 32768 : s * 32767, true); o += 2; } });
+  return new Blob([b], { type: "audio/wav" });
+}
+function show(parts, sr) {
+  const url = URL.createObjectURL(toWav(parts, sr));
+  $("aud").src = url; $("aud").hidden = false; $("dl").href = url; $("dl").style.display = "inline-block";
+}
+
+$("rec").onclick = () => {
+  if (!built || !on) { say("Activa el micrófono primero."); return; }
+  if (!rec) { chunks = []; rec = true; $("rec").textContent = "⏹ Parar y guardar"; }
+  else { rec = false; $("rec").textContent = "⏺ Grabar"; show(chunks, ctx.sampleRate); $("st").textContent = "Grabación lista abajo."; }
+};
+
+$("file").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $("st").textContent = "Procesando...";
+  try {
+    const oc = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+    const buf = await oc.decodeAudioData(await f.arrayBuffer());
+    const n = buf.length, x = new Float32Array(n);
+    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / buf.numberOfChannels; }
+    const c = new PsolaCore(buf.sampleRate); c.set(+$("tono").value, +$("timbre").value);
+    const B = 2048, y = new Float32Array(n + c.Dout + B), ib = new Float32Array(B), ob = new Float32Array(B);
+    for (let p = 0, k = 0; p < y.length; p += B, k++) {
+      ib.fill(0); ib.set(x.subarray(p, Math.min(n, p + B)));
+      c.process(ib, ob); y.set(ob.subarray(0, Math.min(B, y.length - p)), p);
+      if (k % 20 === 0) await new Promise(r => setTimeout(r));
+    }
+    show([y.subarray(c.Dout, c.Dout + n)], buf.sampleRate);
+    $("st").textContent = "Listo. Escúchalo abajo.";
+  } catch (err) { $("st").textContent = "No se pudo leer ese audio."; }
+};
+
+const presets = {
+  normal: { tono: 0, timbre: 0, brillo: 0, eco: 0 },
+  mujer:  { tono: 8, timbre: 15, brillo: 2, eco: 0 },
+  grave:  { tono: -5, timbre: -12, brillo: -1, eco: 0 },
+  pop:    { tono: 3, timbre: 5, brillo: 3, eco: 0.2 }
+};
+document.querySelectorAll("[data-p]").forEach(btn => btn.onclick = () => {
+  const p = presets[btn.dataset.p];
+  Object.keys(p).forEach(k => $(k).value = p[k]);
+  document.querySelectorAll("[data-p]").forEach(x => x.classList.toggle("sel", x === btn));
+  apply();
+});
+const KEYS = ["tono", "timbre", "brillo", "eco", "vol"];
+try {
+  const sv = JSON.parse(localStorage.getItem("mv") || "{}");
+  KEYS.forEach(k => { if (sv[k] !== undefined) $(k).value = sv[k]; });
+  if (sv.hp) $("hp").checked = true;
+} catch (e) {}
+const save = () => { try { const o = { hp: $("hp").checked }; KEYS.forEach(k => o[k] = $(k).value); localStorage.setItem("mv", JSON.stringify(o)); } catch (e) {} };
+[...KEYS, "hp"].forEach(id => $(id).addEventListener("input", save));
+$("hp").addEventListener("change", save);
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+let ip = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); ip = e; $("install").hidden = false; });
+$("install").onclick = async () => { if (ip) { ip.prompt(); await ip.userChoice; ip = null; $("install").hidden = true; } };
+apply();
+</script>
+</body>
+</html>
