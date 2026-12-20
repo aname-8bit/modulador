@@ -54,6 +54,9 @@ input[type=file]{display:none}
   <label class="chk"><input type="checkbox" id="hp"> Estoy usando auriculares (mejor calidad)</label>
   <button id="toggle">🎙 Activar micrófono</button> <button class="alt" id="install" hidden>📲 Instalar app</button>
   <p class="note" id="msg"></p>
+  <p class="note" id="dbg"></p>
+  <button class="alt" id="cmp" disabled>🧪 Comparar mi voz: original y cambiada</button>
+  <p class="note">Habla 4 segundos y oirás primero tu voz original y luego la cambiada, sin oírte en directo. Muestra también si la app detecta tu tono.</p>
   <button class="alt" id="rec" disabled>⏺ Grabar lo que digo</button>
   <p class="note">Guarda en un archivo lo que hablas, ya con la voz cambiada. Solo funciona con el micrófono activado.</p>
 </section>
@@ -61,7 +64,7 @@ input[type=file]{display:none}
 <section class="card">
   <h2>2B. Cambiar la voz de un audio</h2>
   <p class="note">Elige un audio o un vídeo de tu teléfono. La app crea una copia con la voz cambiada. No es en tiempo real y puede tardar un poco. Usa los ajustes de Tono y Timbre.</p>
-  <label class="fbtn alt">📁 Elegir audio del teléfono<input type="file" id="file" accept="audio/*,video/*"></label>
+  <label class="fbtn alt">📁 Elegir audio del teléfono<input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.opus,.aac,.amr,.mp4,.3gp,.webm"></label>
   <p class="note" id="st"></p>
 </section>
 
@@ -185,7 +188,7 @@ if (typeof module !== "undefined") module.exports = PsolaCore;
 
 const $ = id => document.getElementById(id);
 const say = t => { $("msg").textContent = t; };
-let lastBlob = null;
+let lastBlob = null, inPk = 0, dbgT = null, capturing = false, rawBuf = [];
 window.addEventListener("error", e => say("Error en la página: " + e.message));
 window.addEventListener("unhandledrejection", e => say("Error: " + ((e.reason && e.reason.message) || e.reason)));
 const NOMIC = "El navegador no deja usar el micrófono aquí. Abre la página desde su enlace https propio en Chrome, no desde un archivo ni dentro de otra app.";
@@ -197,7 +200,12 @@ function build() {
   core = new PsolaCore(ctx.sampleRate);
   micGain = ctx.createGain(); dry = ctx.createGain(); wet = ctx.createGain();
   sp = ctx.createScriptProcessor(2048, 1, 1);
-  sp.onaudioprocess = e => core.process(e.inputBuffer.getChannelData(0), e.outputBuffer.getChannelData(0));
+  sp.onaudioprocess = e => {
+    const a = e.inputBuffer.getChannelData(0); let m = 0;
+    for (let i = 0; i < a.length; i++) { const v = a[i] < 0 ? -a[i] : a[i]; if (v > m) m = v; }
+    inPk = m; if (capturing) rawBuf.push(new Float32Array(a));
+    core.process(a, e.outputBuffer.getChannelData(0));
+  };
   micGain.connect(dry); micGain.connect(sp); sp.connect(wet);
   hpf = ctx.createBiquadFilter(); hpf.type = "highpass"; hpf.frequency.value = 80;
   shelf = ctx.createBiquadFilter(); shelf.type = "highshelf"; shelf.frequency.value = 3500;
@@ -215,6 +223,11 @@ function build() {
   built = true;
 }
 
+function showDbg() {
+  const lv = Math.round(Math.min(1, inPk) * 100);
+  $("dbg").textContent = "Nivel del micrófono: " + lv + " %" + (lv < 2 ? " (muy bajo, sube el volumen)" : "") + " | " +
+    (core.voiced ? "Tu tono: " + Math.round(core.fs / core.T) + " Hz → sale " + Math.round(core.fs / core.T * core.rho) + " Hz" : "No detecto voz ahora");
+}
 function apply() {
   const s = +$("tono").value, t = +$("timbre").value, b = +$("brillo").value, e = +$("eco").value, v = +$("vol").value;
   $("tonoV").textContent = s; $("timbreV").textContent = t; $("brilloV").textContent = b;
@@ -245,10 +258,11 @@ $("toggle").onclick = async () => {
       return;
     }
     clearTimeout(wd); mic = ctx.createMediaStreamSource(stream); mic.connect(micGain);
-    say("Micrófono activo. Habla."); apply(); on = true; $("rec").disabled = false; $("toggle").textContent = "⏹ Parar micrófono";
+    say("Micrófono activo. Habla."); apply(); on = true; $("rec").disabled = false; $("cmp").disabled = false; dbgT = setInterval(showDbg, 300); $("toggle").textContent = "⏹ Parar micrófono";
   } else {
     if (rec) stopRec();
-    stream.getTracks().forEach(t => t.stop()); mic.disconnect(); on = false; $("rec").disabled = true;
+    clearInterval(dbgT); $("dbg").textContent = "";
+    stream.getTracks().forEach(t => t.stop()); mic.disconnect(); on = false; $("rec").disabled = true; $("cmp").disabled = true;
     $("toggle").textContent = "🎙 Activar micrófono";
   }
 };
@@ -281,6 +295,21 @@ $("rec").onclick = () => {
   else stopRec();
 };
 
+async function convert(x, sr) {
+  const c = new PsolaCore(sr); c.set(+$("tono").value, +$("timbre").value);
+  const n = x.length, B = 2048, y = new Float32Array(n + c.Dout + B), ib = new Float32Array(B), ob = new Float32Array(B);
+  let vs = 0, tot = 0; const hz = [];
+  for (let p = 0, k = 0; p < y.length; p += B, k++) {
+    ib.fill(0); ib.set(x.subarray(p, Math.min(n, p + B)));
+    c.process(ib, ob); y.set(ob.subarray(0, Math.min(B, y.length - p)), p);
+    if (p < n) { tot++; if (c.voiced) { vs++; hz.push(sr / c.T); } }
+    if (k % 20 === 0) await new Promise(r => setTimeout(r));
+  }
+  hz.sort((a, b) => a - b);
+  return { y: y.subarray(c.Dout, c.Dout + n), pct: tot ? Math.round(100 * vs / tot) : 0, hz: hz.length ? hz[hz.length >> 1] : 0, rho: c.rho };
+}
+const info = r => "Voz detectada en el " + r.pct + " % del audio" + (r.hz ? ". Tu tono: " + Math.round(r.hz) + " Hz, sale a " + Math.round(r.hz * r.rho) + " Hz." : ". No se detectó ningún tono.");
+
 $("file").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   $("st").textContent = "Procesando...";
@@ -289,16 +318,25 @@ $("file").onchange = async e => {
     const buf = await oc.decodeAudioData(await f.arrayBuffer());
     const n = buf.length, x = new Float32Array(n);
     for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / buf.numberOfChannels; }
-    const c = new PsolaCore(buf.sampleRate); c.set(+$("tono").value, +$("timbre").value);
-    const B = 2048, y = new Float32Array(n + c.Dout + B), ib = new Float32Array(B), ob = new Float32Array(B);
-    for (let p = 0, k = 0; p < y.length; p += B, k++) {
-      ib.fill(0); ib.set(x.subarray(p, Math.min(n, p + B)));
-      c.process(ib, ob); y.set(ob.subarray(0, Math.min(B, y.length - p)), p);
-      if (k % 20 === 0) await new Promise(r => setTimeout(r));
-    }
-    show([y.subarray(c.Dout, c.Dout + n)], buf.sampleRate);
-    $("st").textContent = "Listo. Mira la sección Resultado.";
+    const r = await convert(x, buf.sampleRate);
+    show([r.y], buf.sampleRate);
+    $("st").textContent = "Listo. Mira la sección Resultado. " + info(r);
   } catch (err) { $("st").textContent = "No se pudo leer ese audio."; }
+};
+
+$("cmp").onclick = async () => {
+  if (!on) return;
+  $("cmp").disabled = true; say("Habla durante 4 segundos..."); rawBuf = []; capturing = true;
+  await new Promise(r => setTimeout(r, 4000));
+  capturing = false; say("Procesando...");
+  let n = 0; rawBuf.forEach(c => n += c.length);
+  const x = new Float32Array(n); let o = 0; rawBuf.forEach(c => { x.set(c, o); o += c.length; });
+  const r = await convert(x, ctx.sampleRate);
+  out.gain.value = 0;
+  const play = (arr, t) => { const b = ctx.createBuffer(1, arr.length, ctx.sampleRate); b.getChannelData(0).set(arr); const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(t); return b.duration; };
+  const t0 = ctx.currentTime + 0.2, d = play(x, t0); play(r.y, t0 + d + 0.6);
+  say("Oirás primero tu voz original y luego la cambiada. " + info(r));
+  setTimeout(() => { out.gain.value = 0.9; if (on) $("cmp").disabled = false; }, (2 * d + 1.2) * 1000);
 };
 
 $("share").onclick = async () => {
@@ -319,7 +357,7 @@ document.querySelectorAll("[data-p]").forEach(btn => btn.onclick = () => {
   const p = presets[btn.dataset.p];
   Object.keys(p).forEach(k => $(k).value = p[k]);
   document.querySelectorAll("[data-p]").forEach(x => x.classList.toggle("sel", x === btn));
-  apply();
+  apply(); save();
 });
 const KEYS = ["tono", "timbre", "brillo", "eco", "vol"];
 try {
